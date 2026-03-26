@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc:*)",
+      "mcp__Claude_Preview__preview_start",
+      "Bash(npx vite:*)",
+      "Read(//c/Users/user/Documents/Archivos de Trabajo/SERVO/BC3 - IFC/Outps/**)",
+      "Bash(where npx:*)",
+      "Bash(cp \"C:/Users/user/Documents/Archivos de Trabajo/SERVO/BC3 - IFC/Outps/FirstStreet_corridor_PRES.bc3\" \"C:/Users/user/Documents/GitHub/TOC/app-mcp/public/test/\")",
+      "Bash(cp \"C:/Users/user/Documents/Archivos de Trabajo/SERVO/BC3 - IFC/Inputs/FirstStreet_corridor_RCEclass_PRES.IFC\" \"C:/Users/user/Documents/GitHub/TOC/app-mcp/public/test/\")",
+      "Bash(node node_modules/vite/bin/vite.js --host --port 5173)",
+      "Bash(npx tsx:*)",
+      "Bash(node start-visor.mjs)",
+      "Bash(npm install:*)",
+      "Bash(cp \"C:/Users/user/Documents/Archivos de Trabajo/IFC - BC3 Brises/01_archivos de referencia/34BRC_BRI_MEP_BLQ05.ifc\" \"C:/Users/user/Documents/GitHub/TOC/app-mcp/public/test/\")",
+      "Bash(cp \"C:/Users/user/Documents/Archivos de Trabajo/IFC - BC3 Brises/01_archivos de referencia/MVC-Brises.bc3\" \"C:/Users/user/Documents/GitHub/TOC/app-mcp/public/test/\")",
+      "Bash(npm --version)",
+      "Bash(gh auth:*)",
+      "Bash(where gh:*)"
+    ]
+  }
+}
