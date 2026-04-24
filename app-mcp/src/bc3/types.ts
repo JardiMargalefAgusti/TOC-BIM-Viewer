@@ -20,8 +20,12 @@ export interface BC3MeasurementLine {
   height: number;
   /** Computed partial result (units * length * width * height, or custom formula) */
   partial: number;
-  /** IFC GlobalIds extracted from the comment (e.g., from IFCBUILDINGELEMENTPROXY #<guid>) */
+  /** IFC GlobalIds extracted from the comment (full 22-char base64 GUIDs) */
   ifcGuids: string[];
+  /** IFC GlobalId prefixes (8-char truncated GUIDs from ECOB5D exporter) */
+  ifcGuidPrefixes?: string[];
+  /** Revit Element IDs extracted from the comment (numeric IDs preceding #prefix) */
+  revitIds?: string[];
 }
 
 /** A concept (chapter, item, or basic unit) in the BC3 tree */

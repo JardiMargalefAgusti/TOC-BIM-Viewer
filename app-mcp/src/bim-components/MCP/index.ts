@@ -267,9 +267,13 @@ export class MCP extends OBC.Component {
               attributesDefault: false, // ✅ CRÍTICO: Debe ser false para Property Sets
               attributes: ["Name", "GlobalId", "ObjectType", "NominalValue"], // Atributos específicos
               relations: {
-                IsDefinedBy: { 
-                  attributes: true, 
+                IsDefinedBy: {
+                  attributes: true,
                   relations: true  // Para obtener HasProperties
+                },
+                HasAssociations: {
+                  attributes: true,
+                  relations: true  // Para obtener IfcClassificationReference
                 },
               },
             });
@@ -297,6 +301,14 @@ export class MCP extends OBC.Component {
               } else {
                 // Formato raw para análisis avanzado
                 elementInfo.propertySetsRaw = data.IsDefinedBy;
+              }
+            }
+
+            // Procesar clasificaciones (IfcClassificationReference) si existen
+            if (data.HasAssociations && Array.isArray(data.HasAssociations)) {
+              const classifications = this.formatClassifications(data.HasAssociations);
+              if (Object.keys(classifications).length > 0) {
+                elementInfo.classifications = classifications;
               }
             }
 
@@ -385,6 +397,30 @@ export class MCP extends OBC.Component {
       // Solo agregar el Pset si tiene propiedades
       if (Object.keys(props).length > 0) {
         result[psetName] = props;
+      }
+    }
+
+    return result;
+  }
+
+  // Helper: Formatea clasificaciones (IfcClassificationReference) desde HasAssociations
+  private formatClassifications(associations: any[]): { [systemName: string]: string } {
+    const result: { [systemName: string]: string } = {};
+
+    for (const assoc of associations) {
+      // IfcRelAssociatesClassification tiene RelatingClassification
+      const classRef = assoc.RelatingClassification;
+      if (!classRef) continue;
+
+      const name = this.extractValue(classRef.Name);
+      // IFC4 usa Identification, IFC2x3 usa ItemReference
+      const id = this.extractValue(classRef.Identification)
+              || this.extractValue(classRef.ItemReference);
+      const source = classRef.ReferencedSource;
+      const systemName = source ? this.extractValue(source.Name) : name;
+
+      if (systemName && (id || name)) {
+        result[systemName] = id ? `${id}${name ? ', ' + name : ''}` : (name || '');
       }
     }
 
@@ -680,6 +716,7 @@ export class MCP extends OBC.Component {
     try {
       if (!this.ifcApi) {
         this.ifcApi = new WEBIFC.IfcAPI();
+        this.ifcApi.SetWasmPath("https://unpkg.com/web-ifc@0.0.69/");
         await this.ifcApi.Init();
         // API ready
       }
@@ -928,6 +965,64 @@ export class MCP extends OBC.Component {
   /** Get web-ifc model ID for a given model ID */
   private getWebIfcModelId(modelId: string): number | undefined {
     return this.ifcModelIds.get(modelId);
+  }
+
+  /**
+   * Get IfcClassificationReference data for an element using web-ifc.
+   * Returns { systemName: "code, description" } for each classification.
+   */
+  getClassificationsForElement(modelId: string, expressId: number): Record<string, string> {
+    const result: Record<string, string> = {};
+    try {
+      const wid = this.getWebIfcModelId(modelId);
+      if (wid === undefined || !this.ifcApi) return result;
+
+      // Get all IfcRelAssociatesClassification entities
+      const relLines = this.ifcApi.GetLineIDsWithType(wid, WEBIFC.IFCRELASSOCIATESCLASSIFICATION);
+      for (let i = 0; i < relLines.size(); i++) {
+        const relId = relLines.get(i);
+        const rel = this.ifcApi.GetLine(wid, relId);
+        if (!rel || !rel.RelatedObjects) continue;
+
+        // Check if this relation references our element
+        const refs = Array.isArray(rel.RelatedObjects) ? rel.RelatedObjects : [rel.RelatedObjects];
+        const found = refs.some((ref: any) => {
+          const refId = ref?.value ?? ref;
+          return refId === expressId;
+        });
+        if (!found) continue;
+
+        // Get the classification reference
+        const classRefId = rel.RelatingClassification?.value ?? rel.RelatingClassification;
+        if (!classRefId) continue;
+
+        const classRef: any = this.ifcApi.GetLine(wid, classRefId);
+        if (!classRef) continue;
+
+        const name: string | null = classRef.Name?.value ?? classRef.Name ?? null;
+        const id: string | null = classRef.Identification?.value ?? classRef.ItemReference?.value ?? null;
+
+        // Get the parent classification system name
+        let systemName: string | null = name;
+        const sourceId = classRef.ReferencedSource?.value ?? classRef.ReferencedSource;
+        if (sourceId && typeof sourceId === "number") {
+          try {
+            const source = this.ifcApi.GetLine(wid, sourceId);
+            if (source?.Name) {
+              systemName = source.Name.value ?? source.Name;
+            }
+          } catch { /* skip */ }
+        }
+
+        const label = systemName || "Classification";
+        if (id || name) {
+          result[label] = id ? `${id}${name ? ", " + name : ""}` : (name || "");
+        }
+      }
+    } catch (err) {
+      console.warn("Error reading classifications:", err);
+    }
+    return result;
   }
 
   // 🔍 Explora el modelo para descubrir dónde están las propiedades de medición por categoría

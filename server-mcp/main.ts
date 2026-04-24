@@ -7,8 +7,8 @@ import * as path from "node:path";
 import { WebSocketServer } from "ws";
 import { execSync } from "node:child_process";
 
-// --- Graceful port cleanup: kill zombie processes on port 3001 ---
-const WS_PORT = 3001;
+// --- Graceful port cleanup ---
+const WS_PORT = Number(process.env.MCP_WS_PORT) || 3002;
 
 function killProcessOnPort(port: number): void {
   try {
@@ -1890,35 +1890,57 @@ server.tool(
   },
   async ({ depth }) => {
     try {
-      const responsePromise = waitForResponse("bc3TreeResult", 10000);
+      const connectedClients = [...wss.clients].filter((c: any) => c.readyState === 1);
+      if (connectedClients.length === 0) {
+        return {
+          content: [{ type: "text", text: "No viewer connected. Open http://localhost:5173 in a browser first." }],
+          isError: true,
+        };
+      }
 
-      wss.clients.forEach((client: any) => {
-        if (client.readyState === 1) {
-          client.send(JSON.stringify({
-            command: "getBC3Tree",
-            payload: { depth },
-          }));
-        }
-      });
+      const responsePromise = waitForResponse("bc3TreeResult", 15000);
+
+      for (const client of connectedClients) {
+        client.send(JSON.stringify({
+          command: "getBC3Tree",
+          payload: { depth },
+        }));
+      }
 
       const result = await responsePromise;
 
       if (!result.success) {
-        return { content: [{ type: "text", text: `No BC3 loaded: ${result.message}` }] };
+        return {
+          content: [{ type: "text", text: `BC3 tree error: ${result.message}` }],
+          isError: true,
+        };
+      }
+
+      // Stringify inside try to catch non-serializable values (BigInt, circular refs, etc.)
+      let treeJson: string;
+      try {
+        treeJson = JSON.stringify(result.tree, null, 2);
+      } catch (serErr) {
+        const msg = serErr instanceof Error ? serErr.message : String(serErr);
+        console.error(`[get-bc3-tree] JSON.stringify failed: ${msg}`);
+        return {
+          content: [{ type: "text", text: `BC3 tree serialization failed on server: ${msg}` }],
+          isError: true,
+        };
       }
 
       return {
         content: [{
           type: "text",
-          text: JSON.stringify(result.tree, null, 2),
+          text: treeJson,
         }],
       };
     } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(`[get-bc3-tree] ${msg}`);
       return {
-        content: [{
-          type: "text",
-          text: `Error getting BC3 tree: ${error instanceof Error ? error.message : "Unknown error"}`,
-        }],
+        content: [{ type: "text", text: `Error getting BC3 tree: ${msg}` }],
+        isError: true,
       };
     }
   }
@@ -1949,11 +1971,26 @@ server.tool(
         return { content: [{ type: "text", text: `No BC3 loaded: ${result.message}` }] };
       }
 
+      // Format as readable text so the LLM doesn't have to guess field names
+      const { rootCode, totalConcepts, totalMeasurements, totalBound, total, coveragePercent, chapters } = result;
+      const chapterLines = (chapters || []).map((c: any) =>
+        `  - ${c.code}: ${c.summary} (cost: ${c.cost}, units: ${c.units}, percentage: ${c.percentage}%, measurements: ${c.measurementCount}, bound: ${c.boundCount})`
+      ).join("\n");
+
+      const summaryText = `Budget Summary: ${rootCode}
+Total cost: ${total}
+Total concepts: ${totalConcepts}
+Total measurements: ${totalMeasurements}
+Total bound: ${totalBound}
+Coverage: ${coveragePercent}%
+Chapters:
+${chapterLines}`;
+
       return {
-        content: [{
-          type: "text",
-          text: JSON.stringify(result, null, 2),
-        }],
+        content: [
+          { type: "text", text: summaryText },
+          { type: "text", text: JSON.stringify(result, null, 2) },
+        ],
       };
     } catch (error) {
       return {

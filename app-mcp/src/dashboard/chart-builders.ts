@@ -13,55 +13,98 @@ function getChapterColor(index: number): string {
   return CHAPTER_COLORS[index % CHAPTER_COLORS.length];
 }
 
-/** Get total cost of a concept (recursive) */
-function getConceptTotalCost(concept: BC3Concept, tree: BC3Tree): number {
-  if (concept.measurements.length > 0) {
-    const totalQty = concept.measurements.reduce((sum, m) => sum + m.partial, 0);
-    return totalQty * concept.price;
-  }
-  let total = 0;
-  for (const child of concept.children) {
-    const childConcept = tree.concepts.get(child.code);
-    if (childConcept) total += getConceptTotalCost(childConcept, tree);
-  }
-  return total;
-}
+// ---------------------------------------------------------------------------
+// Iterative tree traversal helpers (no recursion → no stack overflow)
+// ---------------------------------------------------------------------------
 
-/** Get total quantity of measurements (recursive) */
-function getConceptTotalUnits(concept: BC3Concept, tree: BC3Tree): number {
-  let total = concept.measurements.reduce((sum, m) => sum + m.partial, 0);
-  for (const child of concept.children) {
-    const childConcept = tree.concepts.get(child.code);
-    if (childConcept) total += getConceptTotalUnits(childConcept, tree);
-  }
-  return total;
-}
-
-/** Count all measurement lines recursively */
-function countMeasurements(concept: BC3Concept, tree: BC3Tree): { total: number; withGuids: number } {
-  let total = concept.measurements.length;
-  let withGuids = concept.measurements.filter(m => m.ifcGuids.length > 0).length;
-  for (const child of concept.children) {
-    const childConcept = tree.concepts.get(child.code);
-    if (childConcept) {
-      const sub = countMeasurements(childConcept, tree);
-      total += sub.total;
-      withGuids += sub.withGuids;
+/** Collect all descendant concepts iteratively (BFS), skipping cycles. */
+function collectDescendants(root: BC3Concept, tree: BC3Tree): BC3Concept[] {
+  const result: BC3Concept[] = [];
+  const visited = new Set<string>();
+  const queue: BC3Concept[] = [root];
+  while (queue.length > 0) {
+    const concept = queue.shift()!;
+    if (visited.has(concept.code)) continue;
+    visited.add(concept.code);
+    result.push(concept);
+    for (const child of concept.children) {
+      const c = tree.concepts.get(child.code);
+      if (c && !visited.has(c.code)) queue.push(c);
     }
+  }
+  return result;
+}
+
+/** Get total cost of a concept (iterative). Leaf nodes: qty × price. */
+function getConceptTotalCost(concept: BC3Concept, tree: BC3Tree): number {
+  let total = 0;
+  for (const c of collectDescendants(concept, tree)) {
+    if (c.measurements.length > 0) {
+      const qty = c.measurements.reduce((s, m) => s + m.partial, 0);
+      total += qty * c.price;
+    }
+  }
+  return total;
+}
+
+/** Get total quantity of measurements (iterative). */
+function getConceptTotalUnits(concept: BC3Concept, tree: BC3Tree): number {
+  let total = 0;
+  for (const c of collectDescendants(concept, tree)) {
+    total += c.measurements.reduce((s, m) => s + m.partial, 0);
+  }
+  return total;
+}
+
+/** Count measurement lines iteratively. */
+function countMeasurements(concept: BC3Concept, tree: BC3Tree): { total: number; withGuids: number } {
+  let total = 0;
+  let withGuids = 0;
+  for (const c of collectDescendants(concept, tree)) {
+    total += c.measurements.length;
+    withGuids += c.measurements.filter(m =>
+      m.ifcGuids.length > 0 ||
+      (m.ifcGuidPrefixes && m.ifcGuidPrefixes.length > 0) ||
+      (m.revitIds && m.revitIds.length > 0)
+    ).length;
   }
   return { total, withGuids };
 }
 
-/** Collect all ifcGuids from a concept (recursive) */
+/** Collect all ifcGuids from a concept (iterative) — full 22-char GUIDs */
 export function collectConceptGuids(concept: BC3Concept, tree: BC3Tree): string[] {
   const guids: string[] = [];
-  for (const m of concept.measurements) guids.push(...m.ifcGuids);
-  for (const child of concept.children) {
-    const childConcept = tree.concepts.get(child.code);
-    if (childConcept) guids.push(...collectConceptGuids(childConcept, tree));
+  for (const c of collectDescendants(concept, tree)) {
+    for (const m of c.measurements) guids.push(...m.ifcGuids);
   }
   return guids;
 }
+
+/** Collect all ifcGuidPrefixes from a concept (iterative) — 8-char truncated GUIDs */
+export function collectConceptGuidPrefixes(concept: BC3Concept, tree: BC3Tree): string[] {
+  const prefixes: string[] = [];
+  for (const c of collectDescendants(concept, tree)) {
+    for (const m of c.measurements) {
+      if (m.ifcGuidPrefixes) prefixes.push(...m.ifcGuidPrefixes);
+    }
+  }
+  return prefixes;
+}
+
+/** Collect all revitIds from a concept (iterative) — numeric Revit Element IDs */
+export function collectConceptRevitIds(concept: BC3Concept, tree: BC3Tree): string[] {
+  const ids: string[] = [];
+  for (const c of collectDescendants(concept, tree)) {
+    for (const m of c.measurements) {
+      if (m.revitIds) ids.push(...m.revitIds);
+    }
+  }
+  return ids;
+}
+
+// ---------------------------------------------------------------------------
+// Chapter data & chart builders
+// ---------------------------------------------------------------------------
 
 export interface ChapterData {
   code: string;
@@ -140,6 +183,44 @@ export function buildCoverageData(tree: BC3Tree) {
   };
 }
 
+/**
+ * Build sub-chapter breakdown data.
+ * For each top-level chapter, returns its direct sub-chapters with costs.
+ */
+export interface SubChapterData {
+  parentCode: string;
+  parentSummary: string;
+  subChapters: Array<{
+    code: string;
+    summary: string;
+    cost: number;
+    color: string;
+  }>;
+}
+
+export function buildSubChapterBreakdown(tree: BC3Tree): SubChapterData[] {
+  if (!tree.root) return [];
+  return tree.root.children.map((childRef, i) => {
+    const chapter = tree.concepts.get(childRef.code);
+    if (!chapter) return null;
+    const subChapters = chapter.children.map((subRef, j) => {
+      const sub = tree.concepts.get(subRef.code);
+      if (!sub) return null;
+      return {
+        code: sub.code,
+        summary: sub.summary,
+        cost: getConceptTotalCost(sub, tree),
+        color: getChapterColor(i * 4 + j),
+      };
+    }).filter(Boolean) as SubChapterData["subChapters"];
+    return {
+      parentCode: chapter.code,
+      parentSummary: chapter.summary,
+      subChapters,
+    };
+  }).filter(Boolean) as SubChapterData[];
+}
+
 /** Build budget summary for MCP tool */
 export function buildBudgetSummary(tree: BC3Tree) {
   const chapters = getChapterData(tree);
@@ -147,6 +228,10 @@ export function buildBudgetSummary(tree: BC3Tree) {
   const totalMeasurements = chapters.reduce((s, c) => s + c.measurementCount, 0);
   const totalBound = chapters.reduce((s, c) => s + c.boundCount, 0);
   return {
+    rootCode: tree.root?.code ?? "",
+    totalConcepts: tree.totalConcepts,
+    totalMeasurements,
+    totalBound,
     total,
     coveragePercent: totalMeasurements > 0 ? Math.round((totalBound / totalMeasurements) * 100) : 0,
     chapters: chapters.map(c => ({

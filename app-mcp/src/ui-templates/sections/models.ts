@@ -34,7 +34,10 @@ export const modelsPanelTemplate: BUI.StatefullComponent<ModelsPanelState> = (
         const file = files[i];
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
-        await ifcLoader.load(bytes, true, file.name.replace(".ifc", ""));
+        const modelName = file.name.replace(".ifc", "").replace(".IFC", "");
+        // Store raw bytes for IFC editor / classification reading
+        (window as any).__pendingIfcBytes = { modelName, bytes: new Uint8Array(bytes) };
+        await ifcLoader.load(bytes, true, modelName);
       }
       target.loading = false;
       BUI.ContextMenu.removeMenus();

@@ -36,6 +36,8 @@ export const appIcons = {
   DASHBOARD: "mdi:chart-box",
   TAB_DATA: "mdi:table",
   CLOSE: "mdi:close",
+  GLOBE: "mdi:earth",
+  LOCATION: "mdi:map-marker",
 };
 
 export const tooltips = {

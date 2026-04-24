@@ -10,6 +10,7 @@ import {
   buildChapterBarsData,
   buildDistributionData,
   buildCoverageData,
+  buildSubChapterBreakdown,
 } from "../../dashboard/chart-builders";
 import { onChartSegmentClick } from "../../dashboard/chart-interaction";
 
@@ -201,8 +202,25 @@ function renderCharts(container: HTMLElement, components: OBC.Components): void 
   const doughnutData = buildDistributionData(tree, activeMode);
   const doughnutTitle = activeMode === "cost" ? "Distribución del presupuesto" : "Distribución de unidades";
   const doughnutCanvas = createCanvas(container, "chart-doughnut", doughnutTitle, 260);
+  const centerTextPlugin = {
+    id: "centerText",
+    afterDraw(chart: Chart) {
+      const { ctx, chartArea } = chart;
+      if (!chartArea) return;
+      const cx = (chartArea.left + chartArea.right) / 2;
+      const cy = (chartArea.top + chartArea.bottom) / 2;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#aaa";
+      ctx.font = "bold 11px monospace";
+      ctx.fillText(formatValue(doughnutData.total), cx, cy);
+      ctx.restore();
+    },
+  };
   const doughnutChart = new Chart(doughnutCanvas, {
     type: "doughnut",
+    plugins: [centerTextPlugin as any],
     data: {
       labels: doughnutData.labels,
       datasets: [{
@@ -240,25 +258,6 @@ function renderCharts(container: HTMLElement, components: OBC.Components): void 
       onClick: chartClickHandler(doughnutData.codes, tree, components),
     },
   });
-  // Center text
-  const centerTextPlugin = {
-    id: "centerText",
-    afterDraw(chart: Chart) {
-      const { ctx, chartArea } = chart;
-      if (!chartArea) return;
-      const cx = (chartArea.left + chartArea.right) / 2;
-      const cy = (chartArea.top + chartArea.bottom) / 2;
-      ctx.save();
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "#aaa";
-      ctx.font = "bold 11px monospace";
-      ctx.fillText(formatValue(doughnutData.total), cx, cy);
-      ctx.restore();
-    },
-  };
-  doughnutChart.config.plugins = [centerTextPlugin as any];
-  doughnutChart.update();
   dashState.charts.set("doughnut", doughnutChart);
 
   // --- 3. Stacked Bar: Binding coverage ---
@@ -304,6 +303,71 @@ function renderCharts(container: HTMLElement, components: OBC.Components): void 
     },
   });
   dashState.charts.set("coverage", coverageChart);
+
+  // --- 4. Sub-chapter breakdown per main chapter ---
+  const subChapterData = buildSubChapterBreakdown(tree);
+  for (const chapter of subChapterData) {
+    if (chapter.subChapters.length === 0) continue;
+    const totalChapterCost = chapter.subChapters.reduce((s, sc) => s + sc.cost, 0);
+    if (totalChapterCost === 0) continue;
+
+    const subHeight = Math.max(160, chapter.subChapters.length * 26);
+    const subCanvas = createCanvas(
+      container,
+      `chart-sub-${chapter.parentCode}`,
+      `${chapter.parentCode} ${chapter.parentSummary}`,
+      subHeight,
+    );
+    const subLabels = chapter.subChapters.map(sc => `${sc.code} ${sc.summary}`.substring(0, 30));
+    const subValues = chapter.subChapters.map(sc => sc.cost);
+    const subColors = chapter.subChapters.map(sc => sc.color);
+    const subCodes = chapter.subChapters.map(sc => sc.code);
+
+    const subChart = new Chart(subCanvas, {
+      type: "bar",
+      data: {
+        labels: subLabels,
+        datasets: [{
+          data: subValues,
+          backgroundColor: subColors.map(c => c + "cc"),
+          borderColor: subColors,
+          borderWidth: 1,
+        }],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          datalabels: {
+            color: "#fff",
+            anchor: "end",
+            align: "start",
+            font: { size: 8 },
+            formatter(value: number) {
+              if (value === 0) return "";
+              return value.toLocaleString("es-ES", { maximumFractionDigits: 0 }) + " €";
+            },
+          },
+          tooltip: {
+            callbacks: {
+              label(item: any) {
+                const pct = totalChapterCost > 0 ? Math.round((item.raw / totalChapterCost) * 100) : 0;
+                return `${item.raw.toLocaleString("es-ES", { maximumFractionDigits: 0 })} € (${pct}%)`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: { ticks: { color: defaultFontColor, font: { size: 8 } }, grid: { color: gridColor } },
+          y: { ticks: { color: defaultFontColor, font: { size: 8 } }, grid: { display: false } },
+        },
+        onClick: chartClickHandler(subCodes, tree, components),
+      },
+    });
+    dashState.charts.set(`sub-${chapter.parentCode}`, subChart);
+  }
 }
 
 export function refreshDashboard(): void {

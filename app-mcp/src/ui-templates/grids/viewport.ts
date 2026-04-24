@@ -83,17 +83,10 @@ export const viewportGridTemplate: BUI.StatefullComponent<ViewportGridState> = (
     `;
   };
 
-  // Right toolbar: toggle buttons for showing/hiding panels
+  // Right toolbar: toggle buttons for left and right panels
   const rightToolbarTemplate: BUI.StatefullComponent = (_: {}, update) => {
-    const onToggleLeft = () => {
-      toggleLeftColumn();
-      update();
-    };
-
-    const onToggleRight = () => {
-      toggleRightColumn();
-      update();
-    };
+    const onToggleLeft = () => { toggleLeftColumn(); update(); };
+    const onToggleRight = () => { toggleRightColumn(); update(); };
 
     const leftVisible = isLeftColumnVisible();
     const rightVisible = isRightColumnVisible();
@@ -105,14 +98,14 @@ export const viewportGridTemplate: BUI.StatefullComponent<ViewportGridState> = (
             ?active=${leftVisible}
             @click=${onToggleLeft}
             tooltip-title="Panel Izquierdo"
-            tooltip-text="Mostrar/ocultar panel izquierdo (Models, Viewpoints, BC3)"
+            tooltip-text="Mostrar/ocultar panel de Modelos y BC3"
             icon=${leftVisible ? appIcons.COLLAPSE_LEFT : appIcons.EXPAND_LEFT}
           ></bim-button>
           <bim-button
             ?active=${rightVisible}
             @click=${onToggleRight}
             tooltip-title="Panel Derecho"
-            tooltip-text="Mostrar/ocultar panel derecho (Selection Data)"
+            tooltip-text="Mostrar/ocultar panel de Datos y Charts"
             icon=${rightVisible ? appIcons.COLLAPSE_RIGHT : appIcons.EXPAND_RIGHT}
           ></bim-button>
         </bim-toolbar-section>
