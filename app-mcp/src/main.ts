@@ -8,6 +8,7 @@ import { viewportSettingsTemplate } from "./ui-templates/buttons/viewport-settin
 import { MCP } from "./bim-components";
 import { parseBC3, bindingStore } from "./bc3";
 import { setBC3Tree, getBC3Tree } from "./ui-templates/sections/bc3";
+import { cesiumBridgeSetup } from "./setups/cesium-bridge";
 
 BUI.Manager.init();
 
@@ -189,9 +190,20 @@ fragments.list.onItemSet.add(async ({ key: modelId, value: model }) => {
   };
   world.scene.three.add(model.object);
   await fragments.core.update(true);
+
+  // Initialize IFC editor for classification reading (file picker path)
+  const pending = (window as any).__pendingIfcBytes;
+  if (pending && pending.modelName === modelId && pending.bytes) {
+    rawIfcBytes.set(modelId, pending.bytes);
+    mcp.initIfcEditor(modelId, pending.bytes);
+    delete (window as any).__pendingIfcBytes;
+  }
 });
 
 const mcp = components.get(MCP);
+
+// Setup CesiumBridge + GeoLocator (Cesium loads lazily on first activate)
+cesiumBridgeSetup(components, world);
 
 // Expose key objects for programmatic access (testing, MCP)
 (window as any).__bim = { components, ifcLoader, mcp, fragments };
@@ -199,7 +211,8 @@ const mcp = components.get(MCP);
 // Store raw IFC bytes for editing later
 const rawIfcBytes = new Map<string, Uint8Array>();
 
-const ws = new WebSocket("ws://localhost:3001");
+const WS_PORT = import.meta.env.VITE_MCP_WS_PORT || 3002;
+const ws = new WebSocket(`ws://localhost:${WS_PORT}`);
 
 ws.binaryType = "arraybuffer";
 
@@ -329,18 +342,26 @@ ws.onmessage = async (event) => {
       }
     } else if (command === "getBC3Tree") {
       // Return BC3 tree structure
-      const tree = getBC3Tree();
-      if (!tree) {
+      try {
+        const tree = getBC3Tree();
+        if (!tree) {
+          ws.send(JSON.stringify({
+            command: "bc3TreeResult",
+            payload: { success: false, message: "No BC3 loaded" }
+          }));
+        } else {
+          const { depth } = payload || {};
+          const serialized = serializeBC3Tree(tree, depth ?? 99);
+          ws.send(JSON.stringify({
+            command: "bc3TreeResult",
+            payload: { success: true, tree: serialized }
+          }));
+        }
+      } catch (err: any) {
+        console.error("[getBC3Tree error]", err.message, err.stack);
         ws.send(JSON.stringify({
           command: "bc3TreeResult",
-          payload: { success: false, message: "No BC3 loaded" }
-        }));
-      } else {
-        const { depth } = payload || {};
-        const serialized = serializeBC3Tree(tree, depth || 99);
-        ws.send(JSON.stringify({
-          command: "bc3TreeResult",
-          payload: { success: true, tree: serialized }
+          payload: { success: false, message: `Serialization error: ${err.message}` }
         }));
       }
     } else if (command === "getBudgetSummary") {

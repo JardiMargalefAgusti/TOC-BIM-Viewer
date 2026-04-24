@@ -141,7 +141,7 @@ function parseMeasurement(body: string, tree: BC3Tree): void {
   // [1]: "POS\"
   // [2]: " TOTAL"
   // [3]: "\comment\qty\largo\ancho\alto\" (measurement detail lines)
-  //       Multiple lines separated by \\\\\  (5 backslashes)
+  //       Multiple lines separated by \\\\\ (5 backslashes)
   // [4+]: empty fields / trailing ||
 
   const fields = body.split("|");
@@ -197,6 +197,8 @@ function parseMeasurement(body: string, tree: BC3Tree): void {
       height: 0,
       partial: totalQty,
       ifcGuids: [],
+      ifcGuidPrefixes: [],
+      revitIds: [],
     };
     concept.measurements.push(line);
     tree.totalMeasurements++;
@@ -232,12 +234,59 @@ function parseMeasurement(body: string, tree: BC3Tree): void {
     // Standard FIEBDC format: comment, qty, largo, ancho, alto
     const comment = meaningful[0] || "";
 
-    // Extract IFC GlobalIds from comment (pattern: #<22-char base64 GUID>)
+    // --- GUID / ID Extraction from comment ---
+    // Four patterns are supported (tried in order):
+    //
+    // 1a) Full 22-char IFC GlobalId with # prefix (standard BC3/IFC export):
+    //     "IFCFOOTING #3sxfZHTJf7MxPUBZyMbEyv"
+    //
+    // 1b) Full 22-char IFC GlobalId WITHOUT # prefix (app-added measurements):
+    //     "IfcSlab 3Eez9csMTDS9RbCcGre$TH"
+    //     Matched as a 22-char word-bounded alphanumeric+_$ string
+    //
+    // 2) Truncated 8-char GlobalId prefix (ECOB5D exporter):
+    //     "Muro básico:Muro Estructural...:716891 #1F2cD3Q$"
+    //
+    // 3) Revit Element ID (numeric, 5-8 digits, precedes the #):
+    //     "Barandilla:Barrotes redondos:1147447 #2hbiSQ7o"
+
+    // 1a) Full 22-char GUIDs with # prefix
     const ifcGuids: string[] = [];
     const guidMatches = comment.matchAll(/#([0-9A-Za-z_$]{22})/g);
     for (const match of guidMatches) {
       ifcGuids.push(match[1]);
     }
+
+    // 1b) Full 22-char GUIDs WITHOUT # prefix (standalone word boundary)
+    // Only if no #-prefixed GUIDs found. Matches 22-char strings at word boundaries
+    // containing IFC base64 charset characters.
+    if (ifcGuids.length === 0) {
+      const noHashMatches = comment.matchAll(/(?:^|[\s:])([0-9A-Za-z_$]{22})(?=[\s,;|]|$)/g);
+      for (const match of noHashMatches) {
+        // Validate it looks like a real GUID (contains mix of letters+digits, not a plain word)
+        const candidate = match[1];
+        if (/\d/.test(candidate) && /[A-Za-z]/.test(candidate)) {
+          ifcGuids.push(candidate);
+        }
+      }
+    }
+
+    // 2) 8-char truncated GUID prefixes (only if no full GUIDs found for this line)
+    const ifcGuidPrefixes: string[] = [];
+    if (ifcGuids.length === 0) {
+      const prefixMatches = comment.matchAll(/#([0-9A-Za-z_$]{8})(?![0-9A-Za-z_$])/g);
+      for (const match of prefixMatches) {
+        ifcGuidPrefixes.push(match[1]);
+      }
+    }
+
+    // 3) Revit Element IDs (numeric, always extracted when present)
+    const revitIds: string[] = [];
+    const revitIdMatches = comment.matchAll(/[: ](\d{5,8}) #/g);
+    for (const match of revitIdMatches) {
+      revitIds.push(match[1]);
+    }
+
     const units = meaningful.length > 1 ? parseFloat(meaningful[1]) || 0 : 0;
     const length = meaningful.length > 2 ? parseFloat(meaningful[2]) || 0 : 0;
     const width = meaningful.length > 3 ? parseFloat(meaningful[3]) || 0 : 0;
@@ -261,6 +310,8 @@ function parseMeasurement(body: string, tree: BC3Tree): void {
       height,
       partial,
       ifcGuids,
+      ifcGuidPrefixes,
+      revitIds,
     };
 
     concept.measurements.push(line);
@@ -302,12 +353,13 @@ function classifyConcepts(tree: BC3Tree): void {
 
   for (const concept of tree.concepts.values()) {
     if (!childCodes.has(concept.code) && concept.children.length > 0) {
+      // Not referenced as a child and has children → project root (## suffix)
       concept.type = "root";
-    } else if (concept.children.length > 0 && !hasGrandchildren(concept, tree)) {
-      concept.type = "item";
     } else if (concept.children.length > 0) {
+      // Any non-root concept with children is a chapter (# suffix in FIEBDC)
       concept.type = "chapter";
     } else {
+      // Leaf concept (partida/unit price) — no suffix in FIEBDC
       concept.type = "basic";
     }
   }

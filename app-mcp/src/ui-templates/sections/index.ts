@@ -4,3 +4,6 @@ export * from "./viewpoints";
 export * from "./bc3";
 export * from "./dashboard";
 export * from "./right-panel";
+export * from "./model-explorer";
+export * from "./left-panel";
+export * from "./cesium";
